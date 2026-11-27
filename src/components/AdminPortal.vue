@@ -179,16 +179,28 @@ type AppleCheck = {
   mismatches: { sku: string; apple: number; nile: number }[]; error: string | null;
 };
 const appleChecks = ref<AppleCheck[]>([]);
+// Google Play link-out reporting (docs/plans/google-play-external-links.md).
+type PlayReports = {
+  reported: number; pending: number; late: number; refunds_pending: number;
+  expired: number; last_error: string | null;
+};
+const playReports = ref<PlayReports | null>(null);
+const playActive = computed(() => {
+  const p = playReports.value;
+  return !!p && p.reported + p.pending + p.late + p.refunds_pending + p.expired > 0;
+});
 
 async function loadOverview() {
   overviewLoading.value = true;
-  const [{ data, error }, checks] = await Promise.all([
+  const [{ data, error }, checks, play] = await Promise.all([
     sb.rpc("get_admin_overview"),
     sb.from("apple_reconciliations").select("*").order("month", { ascending: false }).limit(3),
+    sb.rpc("admin_play_report_summary"),
   ]);
   if (error) overviewError.value = error.message;
   else { overview.value = data as Overview; overviewError.value = ""; }
   appleChecks.value = (checks.data ?? []) as AppleCheck[];
+  playReports.value = (play.data ?? null) as PlayReports | null;
   overviewLoading.value = false;
 }
 
@@ -1172,6 +1184,23 @@ const ADMIN_AUDIT_VERBS: Record<AdminAuditEntry["action"], string> = {
                   {{ m.sku.split('.').pop() }}: Apple {{ m.apple }}, Nile {{ m.nile }}
                 </p>
               </template>
+            </section>
+            <section v-if="playActive && playReports" class="ad-statcard">
+              <h3>Google Play reports</h3>
+              <p class="ad-stat"><span>Reported (7 days)</span><b>{{ playReports.reported }}</b></p>
+              <p class="ad-stat"><span>Waiting to report</span><b>{{ playReports.pending }}</b></p>
+              <p class="ad-stat">
+                <span>Late (over 24 h)</span>
+                <b :class="{ 'ap-badge warn': playReports.late > 0 }">{{ playReports.late }}</b>
+              </p>
+              <p class="ad-stat">
+                <span>Refunds to report</span>
+                <b :class="{ 'ap-badge warn': playReports.refunds_pending > 0 }">{{ playReports.refunds_pending }}</b>
+              </p>
+              <p class="ad-stat"><span>Link-outs not bought (7 days)</span><b>{{ playReports.expired }}</b></p>
+              <p v-if="playReports.last_error && (playReports.late || playReports.refunds_pending)" class="ap-sub">
+                {{ playReports.last_error }}
+              </p>
             </section>
           </div>
         </div>
